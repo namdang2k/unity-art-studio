@@ -1,6 +1,6 @@
 {
   "name": "com.namdang.art-studio",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "displayName": "Unity Art Studio",
   "description": "Zero-dependency uGUI Design System (UITheme, Theme Binders, Built-in Animations), Prefab Scaffolder, Mobile UX Validator, and Pluggable AI Art Agent Harness (Claude CLI + Antigravity CLI).",
   "unity": "6000.0",

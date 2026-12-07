@@ -1,11 +1,46 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ArtStudio.Editor.Harness
 {
+    public static class UIHarnessDiagnostics
+    {
+        static readonly Regex ResetAfterRegex = new(
+            @"reset\s+(?:after|in)\s+([0-9a-zA-Z\s:\.]+?)(?:\.|,|$|\r|\n)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        public static bool TryDetectQuotaError(string stdout, string stderr, out string friendlyMessage)
+        {
+            string combined = $"{stdout}\n{stderr}";
+            if (string.IsNullOrWhiteSpace(combined))
+            {
+                friendlyMessage = null;
+                return false;
+            }
+
+            bool isQuota = combined.IndexOf("quota exceeded", StringComparison.OrdinalIgnoreCase) >= 0
+                || combined.IndexOf("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase) >= 0
+                || combined.IndexOf("HTTP 429", StringComparison.OrdinalIgnoreCase) >= 0
+                || combined.IndexOf("exhausted your capacity", StringComparison.OrdinalIgnoreCase) >= 0
+                || combined.IndexOf("rate limit", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (!isQuota)
+            {
+                friendlyMessage = null;
+                return false;
+            }
+
+            var m = ResetAfterRegex.Match(combined);
+            string resetInfo = m.Success ? $" (resets in {m.Groups[1].Value.Trim()})" : string.Empty;
+            friendlyMessage = $"Quota / rate limit reached{resetInfo}. Wait for reset or use 'Render Native RGBA (0 BG)'.";
+            return true;
+        }
+    }
+
     /// <summary>Claude Code CLI harness (claude -p --output-format text).</summary>
     public sealed class ClaudeCliHarness : IAgentHarness
     {
@@ -25,6 +60,12 @@ namespace ArtStudio.Editor.Harness
         public static string BuildArguments(HarnessRunRequest request)
         {
             var sb = new StringBuilder("-p --output-format text");
+            if (request.LightweightMode)
+            {
+                sb.Append(" --disable-slash-commands");
+                if (string.IsNullOrWhiteSpace(request.TargetOutputPath))
+                    sb.Append(" --tools \"\"");
+            }
             if (!string.IsNullOrWhiteSpace(request.ModelOverride))
                 sb.Append(" --model ").Append(CliProcessRunner.QuoteArg(request.ModelOverride.Trim()));
             if (request.AutoApproveTools)
@@ -67,6 +108,8 @@ namespace ArtStudio.Editor.Harness
         public static string BuildArguments(HarnessRunRequest request)
         {
             var sb = new StringBuilder("--output-format text");
+            if (request.LightweightMode)
+                sb.Append(" --effort low --disable-slash-commands");
             if (request.AutoApproveTools)
                 sb.Append(" --dangerously-skip-permissions");
             if (!string.IsNullOrWhiteSpace(request.ModelOverride))
@@ -91,6 +134,12 @@ namespace ArtStudio.Editor.Harness
             var res = await CliProcessRunner.RunProcessAsync(exe, args, request.WorkingDirectory, null, request.TimeoutSeconds, onLogLine, ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(request.TargetOutputPath))
                 res.ResolvedImagePath = UIPromptTemplates.ExtractImagePathFromOutput(res.Stdout, request.TargetOutputPath);
+
+            if (string.IsNullOrEmpty(res.ResolvedImagePath) && UIHarnessDiagnostics.TryDetectQuotaError(res.Stdout, res.Stderr, out var quotaMsg))
+            {
+                res.Success = false;
+                res.ErrorMessage = quotaMsg;
+            }
             return res;
         }
     }

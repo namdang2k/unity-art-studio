@@ -31,6 +31,7 @@ namespace ArtStudio.Editor.Harness
         public int TimeoutSeconds;
         public string ModelOverride;
         public bool AutoApproveTools;
+        public bool LightweightMode;
         public string ExecutableOverride;
         public string CustomArgsTemplate;
     }

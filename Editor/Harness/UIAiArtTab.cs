@@ -28,6 +28,7 @@ namespace ArtStudio.Editor.Harness
         const string PrefOutputFolder = "ArtStudio.AiArt.OutputFolder";
         const string PrefCustomArgs = "ArtStudio.AiArt.CustomArgs";
         const string PrefAutoPostProcess = "ArtStudio.AiArt.AutoPostProcess";
+        const string PrefLightweightMode = "ArtStudio.AiArt.LightweightMode";
 
         readonly VisualElement root;
         readonly Func<UITheme> getTheme;
@@ -47,6 +48,7 @@ namespace ArtStudio.Editor.Harness
         TextField customArgsField;
         IntegerField timeoutField;
         Toggle autoApproveToggle;
+        Toggle lightweightModeToggle;
 
         EnumField presetField;
         TextField outputNameField;
@@ -155,6 +157,8 @@ namespace ArtStudio.Editor.Harness
             timeoutField = new IntegerField("Timeout (seconds)") { value = 180 };
             autoApproveToggle = new Toggle("Auto-approve CLI tool permissions (--dangerously-skip-permissions)") { value = EditorPrefs.GetBool(PrefAutoApprove, true) };
             autoApproveToggle.RegisterValueChangedCallback(e => EditorPrefs.SetBool(PrefAutoApprove, e.newValue));
+            lightweightModeToggle = new Toggle("Lightweight / Low-Usage Mode (skip project skills, low effort)") { value = EditorPrefs.GetBool(PrefLightweightMode, true) };
+            lightweightModeToggle.RegisterValueChangedCallback(e => EditorPrefs.SetBool(PrefLightweightMode, e.newValue));
 
             advFoldout.Add(promptExeField);
             advFoldout.Add(imageExeField);
@@ -163,6 +167,7 @@ namespace ArtStudio.Editor.Harness
             advFoldout.Add(customArgsField);
             advFoldout.Add(timeoutField);
             advFoldout.Add(autoApproveToggle);
+            advFoldout.Add(lightweightModeToggle);
 
             var skillRow = new VisualElement();
             skillRow.AddToClassList("studio-row");
@@ -447,6 +452,7 @@ namespace ArtStudio.Editor.Harness
                 TimeoutSeconds = Mathf.Max(30, timeoutField.value),
                 ModelOverride = promptModelField.value,
                 AutoApproveTools = false,
+                LightweightMode = lightweightModeToggle.value,
                 ExecutableOverride = promptExeField.value,
                 CustomArgsTemplate = customArgsField.value,
             };
@@ -484,6 +490,7 @@ namespace ArtStudio.Editor.Harness
                 TimeoutSeconds = Mathf.Max(60, timeoutField.value),
                 ModelOverride = imageModelField.value,
                 AutoApproveTools = autoApproveToggle.value,
+                LightweightMode = lightweightModeToggle.value,
                 ExecutableOverride = imageExeField.value,
                 CustomArgsTemplate = customArgsField.value,
             };

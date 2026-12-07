@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1] - 2026-12-08
+### Optimized
+- **Lightweight / Low-Usage Mode (ON by default)**:
+  - `ClaudeCliHarness` now passes `--disable-slash-commands --tools ""` during prompt enhancement (cuts input context by skipping project skills & tool schemas while staying 100% compatible with `claude.ai` subscription login).
+  - `AntigravityCliHarness` now passes `--effort low --disable-slash-commands` to minimize orchestrator token usage before invoking `image-generator`.
+- **Quota / HTTP 429 Diagnostics**: Added `UIHarnessDiagnostics.TryDetectQuotaError` so Antigravity 5-hour quota exhaustion (`RESOURCE_EXHAUSTED` + reset time) is reported clearly in the UI Studio status bar.
+
 ## [1.2.0] - 2026-12-08
 ### Changed
 - **Zero-Background UI Prompt Rule**: Removed all `#FF00FF` magenta / `#00FF00` green chroma-key background directives from `SKILL.md`, `references/asset-specs.md`, and `UIPromptTemplates.cs`. All UI prompts now explicitly require transparent RGBA PNG with no background or backdrop.

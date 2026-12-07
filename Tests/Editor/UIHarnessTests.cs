@@ -60,18 +60,32 @@ namespace ArtStudio.Tests.Editor
                 Prompt = "generate a golden coin",
                 ModelOverride = "claude-sonnet-4-6",
                 AutoApproveTools = true,
+                LightweightMode = true,
             };
 
             string claudeArgs = ClaudeCliHarness.BuildArguments(req);
             StringAssert.Contains("-p", claudeArgs);
             StringAssert.Contains("--output-format text", claudeArgs);
+            StringAssert.Contains("--disable-slash-commands", claudeArgs);
+            StringAssert.Contains("--tools \"\"", claudeArgs);
             StringAssert.Contains("--model \"claude-sonnet-4-6\"", claudeArgs);
             StringAssert.Contains("--dangerously-skip-permissions", claudeArgs);
 
             string agyArgs = AntigravityCliHarness.BuildArguments(req);
             StringAssert.Contains("--output-format text", agyArgs);
+            StringAssert.Contains("--effort low --disable-slash-commands", agyArgs);
             StringAssert.Contains("--dangerously-skip-permissions", agyArgs);
             StringAssert.Contains("-p \"generate a golden coin\"", agyArgs);
+        }
+
+        [Test]
+        public void Diagnostics_DetectsQuotaExhaustedAndResetTime()
+        {
+            string sample = "image generation quota exceeded (ResourceExhausted, HTTP 429): Your quota will reset after 3h49m28s.";
+            Assert.IsTrue(UIHarnessDiagnostics.TryDetectQuotaError(sample, "", out var msg));
+            StringAssert.Contains("3h49m28s", msg);
+
+            Assert.IsFalse(UIHarnessDiagnostics.TryDetectQuotaError("Saved to /tmp/icon.png", "", out _));
         }
 
         [Test]
