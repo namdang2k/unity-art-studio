@@ -1,0 +1,29 @@
+{
+  "name": "com.namdang.art-studio",
+  "version": "1.0.0",
+  "displayName": "Unity Art Studio",
+  "description": "Zero-dependency uGUI Design System (UITheme, Theme Binders, Built-in Animations), Prefab Scaffolder, Mobile UX Validator, and Pluggable AI Art Agent Harness (Claude CLI + Antigravity CLI).",
+  "unity": "6000.0",
+  "keywords": [
+    "ui",
+    "ugui",
+    "theme",
+    "design-system",
+    "ux",
+    "ai",
+    "art",
+    "claude",
+    "antigravity"
+  ],
+  "author": {
+    "name": "namdang2k",
+    "url": "https://github.com/namdang2k"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/namdang2k/unity-art-studio.git"
+  },
+  "dependencies": {
+    "com.unity.ugui": "2.0.0"
+  }
+}

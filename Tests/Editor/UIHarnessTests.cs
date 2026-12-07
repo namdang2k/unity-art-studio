@@ -1,0 +1,130 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ArtStudio.Editor.Harness;
+using ArtStudio.UI;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace ArtStudio.Tests.Editor
+{
+    public class UIHarnessTests
+    {
+        UITheme theme;
+        string tempPngPath;
+
+        [SetUp]
+        public void SetUp()
+        {
+            theme = ScriptableObject.CreateInstance<UITheme>();
+            theme.EnsureDefaultPalette();
+            tempPngPath = Path.Combine(Path.GetTempPath(), $"art_studio_test_{Guid.NewGuid():N}.png");
+            File.WriteAllBytes(tempPngPath, new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (theme != null) UnityEngine.Object.DestroyImmediate(theme);
+            if (!string.IsNullOrEmpty(tempPngPath) && File.Exists(tempPngPath))
+                File.Delete(tempPngPath);
+        }
+
+        [Test]
+        public void PromptTemplates_InjectsThemePaletteAndNineSliceConstraints()
+        {
+            string sys = UIPromptTemplates.BuildEnhancementSystemPrompt(UIAssetPreset.Button9Slice, theme, injectThemePalette: true);
+
+            StringAssert.Contains("9-slice", sys);
+            StringAssert.Contains("Primary=#", sys);
+            StringAssert.Contains("NO text", sys);
+        }
+
+        [Test]
+        public void ExtractImagePathFromOutput_PrefersExistingTargetOrParsesStdout()
+        {
+            // Direct expected path hit
+            Assert.AreEqual(tempPngPath, UIPromptTemplates.ExtractImagePathFromOutput("irrelevant", tempPngPath));
+
+            // Parsed from stdout when expected path does not exist
+            string stdout = $"Generated image successfully.\nSaved to: {tempPngPath}\nDone.";
+            Assert.AreEqual(tempPngPath, UIPromptTemplates.ExtractImagePathFromOutput(stdout, Path.Combine(Path.GetTempPath(), "missing_file.png")));
+        }
+
+        [Test]
+        public void CliHarnesses_BuildExpectedArguments()
+        {
+            var req = new HarnessRunRequest
+            {
+                ModelOverride = "claude-sonnet-4-6",
+                AutoApproveTools = true,
+            };
+
+            string claudeArgs = ClaudeCliHarness.BuildArguments(req);
+            StringAssert.Contains("-p", claudeArgs);
+            StringAssert.Contains("--output-format text", claudeArgs);
+            StringAssert.Contains("--model \"claude-sonnet-4-6\"", claudeArgs);
+            StringAssert.Contains("--dangerously-skip-permissions", claudeArgs);
+
+            string agyArgs = AntigravityCliHarness.BuildArguments(req);
+            StringAssert.Contains("-p", agyArgs);
+            StringAssert.Contains("--mode auto", agyArgs);
+            StringAssert.Contains("--dangerously-skip-permissions", agyArgs);
+        }
+
+        [Test]
+        public void NoneHarness_PassesThroughPromptUnchanged()
+        {
+            var harness = UIHarnessRegistry.Get(HarnessProvider.None);
+            var task = harness.RunAsync(new HarnessRunRequest { Prompt = "golden coin icon" }, null, CancellationToken.None);
+            task.Wait();
+
+            Assert.IsTrue(task.Result.Success);
+            Assert.AreEqual("golden coin icon", task.Result.Stdout);
+        }
+
+        [Test]
+        public void MockTwoStepPipeline_EnhancesThenGenerates()
+        {
+            var mockPrompt = new FakeHarness(HarnessProvider.ClaudeCli, req => new HarnessRunResult
+            {
+                Success = true,
+                Stdout = $"Enhanced: {req.Prompt}, cartoon UI 9-slice",
+            });
+
+            var mockImage = new FakeHarness(HarnessProvider.AntigravityCli, req => new HarnessRunResult
+            {
+                Success = true,
+                Stdout = $"Saved image to {tempPngPath}",
+                ResolvedImagePath = tempPngPath,
+            });
+
+            var step1 = mockPrompt.RunAsync(new HarnessRunRequest { Prompt = "orange button" }, null, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.IsTrue(step1.Success);
+            StringAssert.Contains("Enhanced: orange button", step1.Stdout);
+
+            var step2 = mockImage.RunAsync(new HarnessRunRequest { Prompt = step1.Stdout, TargetOutputPath = tempPngPath }, null, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.IsTrue(step2.Success);
+            Assert.AreEqual(tempPngPath, step2.ResolvedImagePath);
+        }
+
+        sealed class FakeHarness : IAgentHarness
+        {
+            readonly Func<HarnessRunRequest, HarnessRunResult> handler;
+            public HarnessProvider Provider { get; }
+            public string DisplayName => Provider.ToString();
+            public FakeHarness(HarnessProvider provider, Func<HarnessRunRequest, HarnessRunResult> handler)
+            {
+                Provider = provider;
+                this.handler = handler;
+            }
+            public bool IsAvailable(string executableOverride, out string resolvedPath) { resolvedPath = "mock"; return true; }
+            public Task<HarnessRunResult> RunAsync(HarnessRunRequest request, Action<string> onLogLine, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(handler(request));
+            }
+        }
+    }
+}

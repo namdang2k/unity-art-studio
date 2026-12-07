@@ -1,0 +1,28 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements">
+    <Style src="UIStudioWindow.uss" />
+    <ui:VisualElement name="studio-root" class="studio-root">
+        <ui:VisualElement class="studio-header">
+            <ui:VisualElement>
+                <ui:Label text="Unity Art Studio" class="studio-title" />
+                <ui:Label text="Theme • Builder • UX Validator • AI Art Harness" class="studio-subtitle" />
+            </ui:VisualElement>
+            <ui:Label name="active-theme-label" text="Theme: None" class="studio-subtitle" />
+        </ui:VisualElement>
+
+        <ui:VisualElement class="studio-tabs">
+            <ui:Button name="tab-btn-theme" text="Theme" class="studio-tab-btn studio-tab-btn--active" />
+            <ui:Button name="tab-btn-builder" text="Builder" class="studio-tab-btn" />
+            <ui:Button name="tab-btn-validator" text="UX Validator" class="studio-tab-btn" />
+            <ui:Button name="tab-btn-ai-art" text="AI Art" class="studio-tab-btn" />
+        </ui:VisualElement>
+
+        <ui:ScrollView name="studio-body" class="studio-body">
+            <ui:VisualElement name="pane-theme" class="studio-tab-pane" />
+            <ui:VisualElement name="pane-builder" class="studio-tab-pane studio-hidden" />
+            <ui:VisualElement name="pane-validator" class="studio-tab-pane studio-hidden" />
+            <ui:VisualElement name="pane-ai-art" class="studio-tab-pane studio-hidden" />
+        </ui:ScrollView>
+
+        <ui:Label name="status-bar" text="Ready." class="studio-status-bar" />
+    </ui:VisualElement>
+</ui:UXML>
