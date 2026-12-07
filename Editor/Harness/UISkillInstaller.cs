@@ -40,6 +40,14 @@ namespace ArtStudio.Editor.Harness
             return File.Exists(scriptPath) ? scriptPath : null;
         }
 
+        public static string FindRenderChromeScriptPath()
+        {
+            string skillDir = FindBundledSkillDirectory();
+            if (string.IsNullOrEmpty(skillDir)) return null;
+            string scriptPath = Path.Combine(skillDir, "scripts", "render_ui_chrome.py");
+            return File.Exists(scriptPath) ? scriptPath : null;
+        }
+
         [MenuItem("Tools/Unity Art Studio/Install UI Art Skill (Global)", priority = 30)]
         public static void InstallGlobalMenu()
         {

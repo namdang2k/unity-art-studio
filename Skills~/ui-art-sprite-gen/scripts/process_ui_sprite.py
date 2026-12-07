@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Post-processor for AI-generated Unity 2D UI sprites (buttons, panels, icons, badges, bars).
-Features:
-  - Border-connected flood-fill background removal with soft edge feathering (preserves interior highlights)
-  - Alpha bounding-box trim + uniform transparent padding
-  - Aspect-preserving Lanczos resize into target canvas WxH
-  - Automatic Unity 9-slice spriteBorder estimation (left, bottom, right, top)
-  - Structured JSON QA report
+Post-processor for Unity 2D UI sprites (buttons, panels, icons, badges, bars).
+Key behaviours:
+  - Native-alpha preservation: if input PNG already has transparent corners, skips BG removal completely.
+  - Dual-Pass Black/White Difference Matting (--dual-matting --input-white ... --input-black ...):
+    mathematically exact alpha + foreground colour recovery with zero halo.
+  - Upgraded single-pass fallback (--remove-bg): border-connected flood-fill + RGB edge colour
+    decontamination (un-premultiplies background colour spill) + optional --defringe.
+  - Alpha bounding-box trim, uniform padding, Lanczos resize, and Unity 9-slice spriteBorder JSON.
 
 Requires: Python 3.8+ and Pillow (pip install pillow).
 """
@@ -39,33 +40,84 @@ def color_dist(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> float:
     return math.sqrt(dr * dr + dg * dg + db * db)
 
 
+def has_transparent_corners(img: Image.Image) -> bool:
+    rgba = img.convert("RGBA")
+    w, h = rgba.size
+    px = rgba.load()
+    corners = [px[0, 0][3], px[w - 1, 0][3], px[0, h - 1][3], px[w - 1, h - 1][3]]
+    return all(a <= 10 for a in corners)
+
+
+def dual_difference_matting(white_img: Image.Image, black_img: Image.Image) -> Image.Image:
+    """
+    Analytical alpha matting from identical foreground rendered over pure white (#FFFFFF)
+    and pure black (#000000):
+      C_w = a * F + (1 - a) * 255
+      C_b = a * F
+      => 1 - a = (C_w - C_b) / 255
+      => a = 1 - max(C_w - C_b) / 255,  F = C_b / a
+    """
+    w_rgb = white_img.convert("RGB")
+    b_rgb = black_img.convert("RGB")
+    if w_rgb.size != b_rgb.size:
+        b_rgb = b_rgb.resize(w_rgb.size, Image.Resampling.LANCZOS)
+
+    w, h = w_rgb.size
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pw = w_rgb.load()
+    pb = b_rgb.load()
+    po = out.load()
+
+    for y in range(h):
+        for x in range(w):
+            rw, gw, bw = pw[x, y]
+            rb, gb, bb = pb[x, y]
+            diff = max(abs(rw - rb), abs(gw - gb), abs(bw - bb))
+            a_f = max(0.0, min(1.0, 1.0 - diff / 255.0))
+            a_int = int(round(a_f * 255.0))
+            if a_int <= 4:
+                po[x, y] = (0, 0, 0, 0)
+            elif a_int >= 251:
+                po[x, y] = (rb, gb, bb, 255)
+            else:
+                rf = max(0, min(255, int(round(rb / a_f))))
+                gf = max(0, min(255, int(round(gb / a_f))))
+                bf = max(0, min(255, int(round(bb / a_f))))
+                po[x, y] = (rf, gf, bf, a_int)
+
+    return out
+
+
 def detect_bg_color(img: Image.Image, mode: str) -> Optional[Tuple[int, int, int]]:
+    if has_transparent_corners(img):
+        return None
     if mode == "white":
         return (255, 255, 255)
+    if mode == "black":
+        return (0, 0, 0)
     if mode == "magenta":
         return (255, 0, 255)
     if mode == "green":
         return (0, 255, 0)
 
-    # auto: inspect 4 corners; if already mostly transparent, skip bg removal
     w, h = img.size
     px = img.load()
     corners = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
     opaque_corners = [c for c in corners if c[3] > 20]
     if len(opaque_corners) < 3:
         return None
+    return (
+        sum(c[0] for c in opaque_corners) // len(opaque_corners),
+        sum(c[1] for c in opaque_corners) // len(opaque_corners),
+        sum(c[2] for c in opaque_corners) // len(opaque_corners),
+    )
 
-    r = sum(c[0] for c in opaque_corners) // len(opaque_corners)
-    g = sum(c[1] for c in opaque_corners) // len(opaque_corners)
-    b = sum(c[2] for c in opaque_corners) // len(opaque_corners)
-    return (r, g, b)
 
-
-def remove_background_flood(img: Image.Image, mode: str, tolerance: float, feather: float) -> Image.Image:
+def remove_background_flood(img: Image.Image, mode: str, tolerance: float, feather: float, defringe: int) -> Tuple[Image.Image, bool]:
     rgba = img.convert("RGBA")
     bg = detect_bg_color(rgba, mode)
     if bg is None:
-        return rgba
+        return rgba, False  # Already transparent; untouched!
 
     w, h = rgba.size
     px = rgba.load()
@@ -102,15 +154,31 @@ def remove_background_flood(img: Image.Image, mode: str, tolerance: float, feath
                         bg_mask[idx] = 1
                         queue.append((nx, ny))
 
-    # Clear background pixels
     for y in range(h):
         row_off = y * w
         for x in range(w):
             if bg_mask[row_off + x]:
-                r, g, b, _ = px[x, y]
-                px[x, y] = (r, g, b, 0)
+                px[x, y] = (0, 0, 0, 0)
 
-    # Soft feathering on the 1-2px frontier bordering removed background
+    # Optional 1px defringe erosion on background-adjacent pixels to strip stubborn spill rings
+    for _ in range(max(0, defringe)):
+        erode_pts = []
+        for y in range(h):
+            row_off = y * w
+            for x in range(w):
+                if bg_mask[row_off + x]:
+                    continue
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if 0 <= nx < w and 0 <= ny < h and bg_mask[ny * w + nx]:
+                        r, g, b, a = px[x, y]
+                        if color_dist((r, g, b), bg) <= tolerance + feather * 2.0:
+                            erode_pts.append((x, y))
+                        break
+        for x, y in erode_pts:
+            bg_mask[y * w + x] = 1
+            px[x, y] = (0, 0, 0, 0)
+
+    # Soft feathering + RGB Colour Decontamination (un-premultiply BG from frontier RGB)
     if feather > 0:
         max_dist = tolerance + feather
         frontier = []
@@ -128,19 +196,22 @@ def remove_background_flood(img: Image.Image, mode: str, tolerance: float, feath
                     r, g, b, a = px[x, y]
                     d = color_dist((r, g, b), bg)
                     if d < max_dist:
-                        ratio = max(0.0, min(1.0, (d - tolerance) / max(1.0, feather)))
+                        ratio = max(0.05, min(1.0, (d - tolerance) / max(1.0, feather)))
                         new_a = int(round(a * ratio))
-                        frontier.append((x, y, (r, g, b, new_a)))
+                        # Un-premultiply: F = (C - (1 - ratio) * BG) / ratio
+                        dr = max(0, min(255, int(round((r - (1.0 - ratio) * bg[0]) / ratio))))
+                        dg = max(0, min(255, int(round((g - (1.0 - ratio) * bg[1]) / ratio))))
+                        db = max(0, min(255, int(round((b - (1.0 - ratio) * bg[2]) / ratio))))
+                        frontier.append((x, y, (dr, dg, db, new_a)))
         for x, y, val in frontier:
             px[x, y] = val
 
-    return rgba
+    return rgba, True
 
 
 def trim_and_pad(img: Image.Image, pad: int) -> Image.Image:
     rgba = img.convert("RGBA")
     alpha = rgba.getchannel("A")
-    # Threshold faint noise alpha <= 8 when computing tight bounding box
     mask = alpha.point(lambda a: 255 if a > 8 else 0)
     bbox = mask.getbbox()
     if bbox is None:
@@ -173,10 +244,6 @@ def resize_fit_canvas(img: Image.Image, target_w: int, target_h: int, pad: int) 
 
 
 def estimate_9slice_border(img: Image.Image) -> Dict[str, int]:
-    """
-    Estimates Unity TextureImporter.spriteBorder (left, bottom, right, top)
-    by measuring similarity of columns/rows outward from the center line.
-    """
     rgba = img.convert("RGBA")
     w, h = rgba.size
     px = rgba.load()
@@ -204,7 +271,6 @@ def estimate_9slice_border(img: Image.Image) -> Dict[str, int]:
     cx, cy = w // 2, h // 2
     threshold = 10.0
 
-    # Expand horizontally from center
     left_flat = cx
     while left_flat > 0 and col_diff(cx, left_flat - 1) <= threshold:
         left_flat -= 1
@@ -212,7 +278,6 @@ def estimate_9slice_border(img: Image.Image) -> Dict[str, int]:
     while right_flat < w - 1 and col_diff(cx, right_flat + 1) <= threshold:
         right_flat += 1
 
-    # Expand vertically from center (PIL y=0 is top; Unity bottom is h-1)
     top_flat = cy
     while top_flat > 0 and row_diff(cy, top_flat - 1) <= threshold:
         top_flat -= 1
@@ -225,7 +290,6 @@ def estimate_9slice_border(img: Image.Image) -> Dict[str, int]:
     raw_top = top_flat
     raw_bottom = (h - 1) - bottom_flat
 
-    # Clamp to safe 9-slice range [12% .. 42%] so a valid stretchable center always exists
     min_x, max_x = max(8, int(w * 0.12)), max(12, int(w * 0.42))
     min_y, max_y = max(8, int(h * 0.12)), max(12, int(h * 0.42))
 
@@ -234,7 +298,6 @@ def estimate_9slice_border(img: Image.Image) -> Dict[str, int]:
     top = max(min_y, min(max_y, raw_top))
     bottom = max(min_y, min(max_y, raw_bottom))
 
-    # Keep symmetrical when nearly equal (common for buttons/frames)
     if abs(left - right) <= max(4, int(w * 0.03)):
         sym_x = max(left, right)
         left = right = sym_x
@@ -249,8 +312,7 @@ def inspect_qa(img: Image.Image) -> Dict[str, object]:
     rgba = img.convert("RGBA")
     w, h = rgba.size
     px = rgba.load()
-    corners = [px[0, 0][3], px[w - 1, 0][3], px[0, h - 1][3], px[w - 1, h - 1][3]]
-    transparent_corners = all(a <= 10 for a in corners)
+    transparent_corners = has_transparent_corners(rgba)
 
     touches_edge = False
     for x in range(w):
@@ -275,32 +337,44 @@ def inspect_qa(img: Image.Image) -> Dict[str, object]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Post-process Unity 2D UI sprites (BG removal, trim/pad, resize, 9-slice).")
-    parser.add_argument("--input", required=True, help="Source PNG/JPG/WEBP path")
+    parser = argparse.ArgumentParser(description="Post-process Unity 2D UI sprites (native-alpha safe, dual-matting, trim/pad, resize, 9-slice).")
+    parser.add_argument("--input", default="", help="Source PNG/JPG/WEBP path (single-pass)")
     parser.add_argument("--output", required=True, help="Destination RGBA PNG path")
-    parser.add_argument("--remove-bg", action="store_true", help="Remove border-connected solid background to alpha")
-    parser.add_argument("--bg-mode", choices=["auto", "white", "magenta", "green"], default="auto")
-    parser.add_argument("--tolerance", type=float, default=32.0, help="Euclidean RGB distance threshold for background")
-    parser.add_argument("--feather", type=float, default=12.0, help="Soft edge feathering range beyond tolerance")
-    parser.add_argument("--trim", action="store_true", help="Trim transparent margins to tight bounding box")
-    parser.add_argument("--pad", type=int, default=16, help="Uniform transparent padding in pixels")
-    parser.add_argument("--resize", type=str, default="", help="Target canvas size WxH (e.g. 512x192)")
-    parser.add_argument("--estimate-9slice", action="store_true", help="Estimate Unity spriteBorder (L,B,R,T)")
-    parser.add_argument("--json-report", action="store_true", help="Print structured JSON summary to stdout")
+    parser.add_argument("--dual-matting", action="store_true", help="Compute exact alpha from --input-white and --input-black")
+    parser.add_argument("--input-white", default="", help="Foreground on pure white (#FFFFFF) background")
+    parser.add_argument("--input-black", default="", help="Same foreground on pure black (#000000) background")
+    parser.add_argument("--remove-bg", action="store_true", help="Fallback BG removal if input is NOT already transparent")
+    parser.add_argument("--bg-mode", choices=["auto", "white", "black", "magenta", "green"], default="auto")
+    parser.add_argument("--tolerance", type=float, default=32.0)
+    parser.add_argument("--feather", type=float, default=12.0)
+    parser.add_argument("--defringe", type=int, default=0, help="Optional 1-2px frontier defringe passes")
+    parser.add_argument("--trim", action="store_true")
+    parser.add_argument("--pad", type=int, default=16)
+    parser.add_argument("--resize", type=str, default="")
+    parser.add_argument("--estimate-9slice", action="store_true")
+    parser.add_argument("--json-report", action="store_true")
     args = parser.parse_args()
 
-    if not os.path.isfile(args.input):
-        print(f"ERROR: Input file not found: {args.input}", file=sys.stderr)
-        return 2
-
-    img = Image.open(args.input).convert("RGBA")
-    input_size = [img.width, img.height]
-
-    if args.remove_bg:
-        img = remove_background_flood(img, args.bg_mode, args.tolerance, args.feather)
+    bg_removed = False
+    if args.dual_matting:
+        if not os.path.isfile(args.input_white) or not os.path.isfile(args.input_black):
+            print("ERROR: --dual-matting requires valid --input-white and --input-black paths.", file=sys.stderr)
+            return 2
+        w_img = Image.open(args.input_white)
+        b_img = Image.open(args.input_black)
+        input_size = [w_img.width, w_img.height]
+        img = dual_difference_matting(w_img, b_img)
+        bg_removed = True
+    else:
+        if not args.input or not os.path.isfile(args.input):
+            print(f"ERROR: Input file not found: {args.input}", file=sys.stderr)
+            return 2
+        img = Image.open(args.input).convert("RGBA")
+        input_size = [img.width, img.height]
+        if args.remove_bg:
+            img, bg_removed = remove_background_flood(img, args.bg_mode, args.tolerance, args.feather, args.defringe)
 
     if args.trim:
-        # If resizing afterwards, trim tight (pad=0) and apply pad inside resize_fit_canvas
         img = trim_and_pad(img, 0 if args.resize else args.pad)
 
     if args.resize:
@@ -313,10 +387,10 @@ def main() -> int:
     img.save(args.output, format="PNG")
 
     report = {
-        "input": os.path.abspath(args.input),
         "output": os.path.abspath(args.output),
         "input_size": input_size,
         "output_size": [img.width, img.height],
+        "bg_removal_applied": bg_removed,
         "qa": inspect_qa(img),
     }
     if args.estimate_9slice:

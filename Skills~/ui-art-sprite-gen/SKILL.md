@@ -10,66 +10,62 @@ description: >-
 
 # UI Art & Sprite Generation (`ui-art-sprite-gen`)
 
-Follow this 5-step workflow to produce clean, style-consistent, transparent, 9-slice-ready UI sprites for Unity uGUI.
+Follow this workflow to produce clean, transparent, halo-free 2D UI sprites for Unity uGUI without relying on chroma-key background removal.
+
+## Golden Rule: NEVER Generate a Coloured Background for UI
+
+- **STRICTLY FORBIDDEN**: Never ask for `#FF00FF` magenta/pink, `#00FF00` green screen, checkerboard, or coloured backdrops in UI prompts. Chroma-key backgrounds cause colour spill and pink/green halos that ruin anti-aliased outlines.
+- **REQUIRED**: Every UI prompt (except full-bleed Hero Banners) MUST specify:
+  > **`transparent background, PNG with alpha channel, no background, no backdrop, no outer drop shadow, isolated UI element only`**
 
 ## Step 1: Inspect Project Art Direction & Theme
 
-Before writing any image prompt:
-1. Search the project for an active `UITheme` (`*UITheme*.asset`) or existing UI art folders (e.g. `Assets/**/Art/**`, `Assets/**/UI/**`).
-2. Note the dominant art style (e.g. casual cartoon vector with bold outlines, glossy cel-shading, flat minimal, pixel art, fantasy painterly) and 3–4 primary hex colours.
-3. If the project has reference UI sprites, inspect 1–2 of them so new assets match stroke weight, corner radius, and lighting direction (usually top-left highlight, bottom bevel shadow).
+1. Search for an active `UITheme` (`*UITheme*.asset`) or existing UI art folders (`Assets/**/Art/**`, `Assets/**/UI/**`).
+2. Extract 3–4 dominant hex colours and match stroke weight, corner radius, and lighting direction.
 
-## Step 2: Select Asset Spec & Craft the Prompt
+## Step 2: Choose the Generation Route
 
-Read [references/asset-specs.md](./references/asset-specs.md) to pick the matching category (**Button 9-Slice**, **Panel Frame 9-Slice**, **Icon / Currency**, **Badge / Tag**, **Progress Bar**, **Tab / Card**, **Hero Banner**, or **Icon Sheet**).
+Pick the cleanest route for the asset type (see [references/asset-specs.md](./references/asset-specs.md) for exact recipes):
 
-Enforce these non-negotiable UI art prompt rules:
-- **No baked-in text**: Never ask for letters or numbers inside buttons, panels, or badges (Unity `TMP_Text` renders text dynamically).
-- **Clean solid background for alpha extraction**: Unless generating a full-bleed Hero Banner, require an isolated subject on a **flat, uniform solid background** with zero cast shadow onto the background:
-  - Use **solid pure white (`#FFFFFF`)** when the subject has dark outlines / saturated colours.
-  - Use **solid bright magenta (`#FF00FF`)** or **solid green (`#00FF00`)** when the subject itself is white or very light (e.g., white popup card, silver/white icon).
-- **9-Slice geometry**: For buttons, frames, and progress bars, explicitly specify symmetrical rounded corners, uniform border thickness, and a flat/clean stretchable centre band.
-- **Generous margin**: Keep the subject centred with ~10–15% empty margin on all sides so nothing clips at the canvas edge.
+- **Route A — Native RGBA Vector (`scripts/render_ui_chrome.py`)**: Best for clean 9-slice UI chrome (**Buttons, Popup Panels, Slots, Progress Bars, Badges, Tabs**). Renders at 4× supersampling directly onto a `(0, 0, 0, 0)` transparent canvas — **zero background ever drawn**, zero halo, exact `UITheme` hex colours, exact `spriteBorder` JSON in `< 0.2s`.
+- **Route B — AI Image Generation (Transparent PNG)**: Best for **Ornate/Illustrated Popup Frames, Custom Icons, Currency, Mascots, Badges with Artwork**. Prompt explicitly for **`transparent background, PNG with alpha channel, no background, no backdrop, NO text`**.
+- **Route C — Full-Bleed AI Image Generation**: For **Hero / Promo Banners** (`16:9` / `2:1`) where transparency is not needed.
 
-## Step 3: Generate the Raw Image
+## Step 3: Execute Generation
 
-Invoke the image generation capability (e.g. Antigravity `image-generator` subagent) with the crafted English prompt and appropriate aspect ratio from [references/asset-specs.md](./references/asset-specs.md). Save the raw image to a scratch/temp path first (e.g. `<scratch>/raw_<name>.png`).
-
-## Step 4: Post-Process with `process_ui_sprite.py`
-
-Run [scripts/process_ui_sprite.py](./scripts/process_ui_sprite.py) (requires Python 3 + Pillow) to convert the raw image into a clean Unity-ready RGBA PNG and compute exact 9-slice borders:
-
+### Route A Example (Native RGBA, 0 Background)
 ```bash
-# Example: 9-slice horizontal button (auto-detect solid background, trim, pad, resize, estimate 9-slice)
-python ./scripts/process_ui_sprite.py \
-  --input "<raw.png>" \
-  --output "<Assets/Art/UI/btn_reward_gold.png>" \
-  --remove-bg --bg-mode auto --tolerance 32 --feather 12 \
-  --trim --pad 16 --resize 512x192 --estimate-9slice --json-report
+python ./scripts/render_ui_chrome.py \
+  --kind button --size 512x192 \
+  --fill "#FA9929" --outline "#5A2D0C" --highlight "#FFFFFF" \
+  --output "<Assets/Art/UI/btn_reward_orange.png>" --json-report
 
-# Example: White popup frame generated on magenta background
-python ./scripts/process_ui_sprite.py \
-  --input "<raw.png>" \
-  --output "<Assets/Art/UI/panel_popup_cream.png>" \
-  --remove-bg --bg-mode magenta --tolerance 45 --feather 10 \
-  --trim --pad 16 --resize 512x512 --estimate-9slice --json-report
-
-# Example: Square icon (no 9-slice)
-python ./scripts/process_ui_sprite.py \
-  --input "<raw.png>" \
-  --output "<Assets/Art/UI/icon_gift.png>" \
-  --remove-bg --bg-mode auto --tolerance 32 --feather 10 \
-  --trim --pad 16 --resize 256x256 --json-report
+python ./scripts/render_ui_chrome.py \
+  --kind panel --size 512x512 \
+  --fill "#1B3C9E" --outline "#0B1648" --highlight "#FA9929" --surface "#FCF7ED" \
+  --output "<Assets/Art/UI/panel_shop_sapphire.png>" --json-report
 ```
 
-Inspect the JSON report:
-- Confirm `transparent_corners: true` (for alpha-extracted assets) and `touches_edge: false`.
-- Record the computed `spriteBorder` (`left`, `bottom`, `right`, `top`) for Step 5.
-- **Visually inspect the processed PNG** (read/view the file) to verify clean edges and no halo or eaten interior highlights. If halos remain, increase `--tolerance` slightly (e.g. `42`) or `--feather 16` and re-run.
+### Route B Example (AI `image-generator`)
+Invoke `image-generator` with the English prompt from [references/asset-specs.md](./references/asset-specs.md) (always requesting **transparent background, PNG with alpha channel, no background**).
+
+## Step 4: Post-Process & Verify (`scripts/process_ui_sprite.py`)
+
+Run [scripts/process_ui_sprite.py](./scripts/process_ui_sprite.py) to trim, pad, resize, and compute `spriteBorder`:
+- If the AI output **already has transparent corners**, `process_ui_sprite.py` automatically **skips background removal** (`bg_removal_applied: false`) and preserves 100% of the native alpha channel.
+- If an AI model ignores the transparent request and outputs an opaque canvas, either:
+  1. **Best quality (Dual-Pass Matting)**: Edit the generated image to change only the background to pure black `#000000` (and pure white `#FFFFFF`), then run `--dual-matting --input-white <w.png> --input-black <b.png>` for mathematically exact alpha with zero spill.
+  2. **Quick fallback**: Run `--remove-bg --bg-mode auto --tolerance 32 --feather 12 --defringe 1` (includes RGB edge colour decontamination).
+
+```bash
+python ./scripts/process_ui_sprite.py \
+  --input "<raw.png>" \
+  --output "<Assets/Art/UI/panel_shop_offer.png>" \
+  --remove-bg --trim --pad 16 --resize 512x512 --estimate-9slice --json-report
+```
+
+Visually inspect the output PNG to confirm `transparent_corners: true`, `touches_edge: false`, and zero colour fringe.
 
 ## Step 5: Import & Wire in Unity
 
-Follow [references/unity-import-checklist.md](./references/unity-import-checklist.md):
-1. Place the final PNG in the project's UI art folder (e.g. `Assets/Art/UI/` or `Assets/Art/Generated/`).
-2. Configure `TextureImporter`: `Sprite (2D and UI)`, `Single`, `Alpha Is Transparency = true`, `Mip Maps = false`, and apply the `spriteBorder` values from Step 4 for 9-slice assets.
-3. If the project uses **Unity Art Studio** (`UITheme`), bind the sprite to the appropriate `UISpriteToken` or assign it to the target uGUI `Image` (`Image.Type.Sliced` for 9-slice assets).
+Follow [references/unity-import-checklist.md](./references/unity-import-checklist.md) to configure `Sprite (2D and UI)`, apply `spriteBorder` `(left, bottom, right, top)`, and bind to `Image` (`Sliced`) or `UITheme`.

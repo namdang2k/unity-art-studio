@@ -27,22 +27,22 @@ namespace ArtStudio.Editor.Harness
             {
                 case UIAssetPreset.Button9Slice:
                     sb.AppendLine("Asset type: horizontal rounded UI button background suitable for Unity 9-slice.");
-                    sb.AppendLine("Constraints: centered horizontally and vertically, symmetrical rounded corners, even border bevel, NO text or letters inside, clean solid white or transparent background.");
+                    sb.AppendLine("Constraints: centered horizontally and vertically, symmetrical rounded corners, even border bevel, NO text or letters inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer drop shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.PanelFrame9Slice:
                     sb.AppendLine("Asset type: square/rectangular popup panel frame suitable for Unity 9-slice.");
-                    sb.AppendLine("Constraints: clean open interior for UI text, uniform decorative border, centered with small even margin, NO text inside, isolated on clean solid background.");
+                    sb.AppendLine("Constraints: clean open flat interior for UI text, uniform decorative border, centered with small even margin, NO text inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer glow or drop shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.IconBadge:
                     sb.AppendLine("Asset type: centered game UI icon / badge (1:1 aspect ratio).");
-                    sb.AppendLine("Constraints: bold silhouette readable at 64x64px, centered with padding, NO text, isolated on clean solid background.");
+                    sb.AppendLine("Constraints: bold silhouette readable at 64x64px, centered with padding, NO text, transparent background (PNG with alpha channel), no background, no backdrop, no cast shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.HeroBanner:
                     sb.AppendLine("Asset type: wide promotional game UI banner (16:9 landscape).");
-                    sb.AppendLine("Constraints: focal point balanced for overlay UI text, rich casual game illustration, NO baked-in text.");
+                    sb.AppendLine("Constraints: full-bleed illustration balanced for overlay UI text, rich casual game art, NO baked-in text.");
                     break;
                 default:
-                    sb.AppendLine("Constraints: clean game UI asset, centered composition, NO baked-in text unless explicitly requested.");
+                    sb.AppendLine("Constraints: clean game UI asset, centered composition, NO baked-in text, transparent background (PNG with alpha channel), no background, no backdrop, strictly NO pink/magenta/green/coloured background.");
                     break;
             }
 
@@ -73,6 +73,8 @@ namespace ArtStudio.Editor.Harness
             var sb = new StringBuilder();
             sb.AppendLine("Generate a single 2D game UI image using your image generation tool (e.g. image-generator).");
             sb.AppendLine($"Target aspect ratio: {aspectHint}.");
+            if (preset != UIAssetPreset.HeroBanner)
+                sb.AppendLine("Background rule: generate with a TRANSPARENT background (RGBA PNG with alpha channel, no background, no backdrop, NEVER use pink/magenta/green chroma-key background).");
             sb.AppendLine($"Save or copy the final PNG image directly to this exact file path: {normalizedTarget}");
             sb.AppendLine("After saving, print the exact absolute file path of the saved image on the last line of your response.");
             sb.AppendLine();

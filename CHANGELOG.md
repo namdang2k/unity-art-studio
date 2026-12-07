@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0] - 2026-12-08
+### Changed
+- **Zero-Background UI Prompt Rule**: Removed all `#FF00FF` magenta / `#00FF00` green chroma-key background directives from `SKILL.md`, `references/asset-specs.md`, and `UIPromptTemplates.cs`. All UI prompts now explicitly require transparent RGBA PNG with no background or backdrop.
+- **Native-Alpha Safe Post-Processing**: `process_ui_sprite.py` now automatically skips background removal when an input PNG already has transparent corners, adds `--dual-matting` (analytical White+Black difference matting), and upgrades single-pass fallback with RGB edge colour decontamination + `--defringe`.
+### Added
+- **`render_ui_chrome.py` (4× SSAA Native RGBA Renderer)**: Generates crisp 9-slice cartoon buttons, popup panels, slots, progress bars, tabs, and badges directly onto a transparent `(0,0,0,0)` canvas with exact `UITheme` colours and exact `spriteBorder` JSON.
+- **Render Native RGBA (0 BG)** button in Unity Art Studio's **AI Art** tab.
+
 ## [1.1.0] - 2026-12-08
 ### Added
 - **Bundled Agent Skill (`Skills~/ui-art-sprite-gen/`)**: Complete `SKILL.md`, `references/asset-specs.md` (8 UI asset recipes), `references/unity-import-checklist.md`, and `scripts/process_ui_sprite.py` (Python/Pillow border-flood alpha background removal, trim/pad, Lanczos resize, and automatic 9-slice `spriteBorder` calculation).

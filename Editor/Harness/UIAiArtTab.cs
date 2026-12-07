@@ -230,6 +230,10 @@ namespace ArtStudio.Editor.Harness
             oneClickBtn.AddToClassList("studio-btn--primary");
             actionRow.Add(oneClickBtn);
 
+            var nativeChromeBtn = new Button(RunNativeChromeRender) { text = "Render Native RGBA (0 BG)" };
+            nativeChromeBtn.AddToClassList("studio-btn");
+            actionRow.Add(nativeChromeBtn);
+
             cancelBtn = new Button(CancelActiveRun) { text = "Cancel" };
             cancelBtn.AddToClassList("studio-btn");
             cancelBtn.AddToClassList("studio-btn--danger");
@@ -332,6 +336,24 @@ namespace ArtStudio.Editor.Harness
             imageStatusDot.EnableInClassList("studio-dot--ok", iOk);
             imageStatusDot.EnableInClassList("studio-dot--err", !iOk);
             imagePathLabel.text = iOk ? $"Ready: {iPath}" : $"Not found: {iHarness.DisplayName}";
+        }
+
+        void RunNativeChromeRender()
+        {
+            if (isRunning) return;
+            var preset = (UIAssetPreset)presetField.value;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (UIGeneratedAssetImporter.TryRenderNativeChrome(preset, getTheme(), outputFolderField.value, outputNameField.value, AppendLog, out var sprite, out var assetPath))
+            {
+                lastGeneratedSprite = sprite;
+                lastGeneratedAssetPath = assetPath;
+                UpdatePreview(sprite, assetPath, sw.Elapsed.TotalSeconds);
+                setStatus($"Rendered 0-BG native RGBA '{sprite.name}' ({assetPath}) in {sw.Elapsed.TotalSeconds:0.2}s.");
+            }
+            else
+            {
+                setStatus("Native RGBA render failed. Check Live Harness Log (requires Python 3 + Pillow).");
+            }
         }
 
         async Task RunEnhanceOnlyAsync()

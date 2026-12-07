@@ -118,7 +118,7 @@ namespace ArtStudio.Editor.Harness
             args.Append(CliProcessRunner.QuoteArg(scriptPath))
                 .Append(" --input ").Append(CliProcessRunner.QuoteArg(sourcePath))
                 .Append(" --output ").Append(CliProcessRunner.QuoteArg(destPath))
-                .Append(" --remove-bg --bg-mode auto --tolerance 32 --feather 12 --trim --pad 16");
+                .Append(" --remove-bg --bg-mode auto --tolerance 32 --feather 12 --defringe 1 --trim --pad 16");
             if (!string.IsNullOrEmpty(resizeArg)) args.Append(' ').Append(resizeArg);
             if (want9Slice) args.Append(" --estimate-9slice");
             args.Append(" --json-report");
@@ -162,6 +162,120 @@ namespace ArtStudio.Editor.Harness
             catch (Exception ex)
             {
                 onLog?.Invoke($"[PostProcess] Python post-process skipped: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static bool TryRenderNativeChrome(
+            UIAssetPreset preset,
+            UITheme theme,
+            string targetAssetFolder,
+            string desiredFileName,
+            Action<string> onLog,
+            out Sprite sprite,
+            out string finalAssetPath)
+        {
+            sprite = null;
+            finalAssetPath = null;
+
+            string scriptPath = UISkillInstaller.FindRenderChromeScriptPath();
+            if (string.IsNullOrEmpty(scriptPath))
+            {
+                onLog?.Invoke("[NativeChrome] render_ui_chrome.py not found in bundled Skills~.");
+                return false;
+            }
+
+            if (!CliProcessRunner.TryResolveExecutable(null, "python", null, out string pythonExe)
+                && !CliProcessRunner.TryResolveExecutable(null, "python3", null, out pythonExe))
+            {
+                onLog?.Invoke("[NativeChrome] Python 3 not found on PATH.");
+                return false;
+            }
+
+            string kind = preset switch
+            {
+                UIAssetPreset.Button9Slice => "button",
+                UIAssetPreset.PanelFrame9Slice => "panel",
+                UIAssetPreset.IconBadge => "badge",
+                _ => "button",
+            };
+
+            string folder = string.IsNullOrWhiteSpace(targetAssetFolder) ? DefaultOutputFolder : targetAssetFolder.Trim().Replace('\\', '/');
+            if (!folder.StartsWith("Assets", StringComparison.Ordinal)) folder = DefaultOutputFolder;
+            UIThemeBootstrapper.EnsureFolder(folder);
+
+            string safeBase = SanitizeFileName(string.IsNullOrWhiteSpace(desiredFileName) ? $"ui_{kind}" : desiredFileName);
+            string assetPath = $"{folder.TrimEnd('/')}/{safeBase}.png";
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string destFullPath = Path.GetFullPath(Path.Combine(projectRoot, assetPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(destFullPath));
+
+            string fillHex = theme != null && theme.TryGetColor(UIColorToken.Primary, out var pc) ? "#" + ColorUtility.ToHtmlStringRGB(pc) : "#42BF57";
+            string surfaceHex = theme != null && theme.TryGetColor(UIColorToken.Surface, out var sc) ? "#" + ColorUtility.ToHtmlStringRGB(sc) : "#FCF7ED";
+            string highlightHex = theme != null && theme.TryGetColor(UIColorToken.Secondary, out var hc) && kind == "panel" ? "#" + ColorUtility.ToHtmlStringRGB(hc) : "#FFFFFF";
+
+            var args = new StringBuilder();
+            args.Append(CliProcessRunner.QuoteArg(scriptPath))
+                .Append(" --kind ").Append(kind)
+                .Append(" --fill ").Append(fillHex)
+                .Append(" --surface ").Append(surfaceHex)
+                .Append(" --highlight ").Append(highlightHex)
+                .Append(" --output ").Append(CliProcessRunner.QuoteArg(destFullPath))
+                .Append(" --json-report");
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = pythonExe,
+                    Arguments = args.ToString(),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                };
+                using var proc = Process.Start(psi);
+                if (proc == null) return false;
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                if (!proc.WaitForExit(30000) || proc.ExitCode != 0)
+                {
+                    onLog?.Invoke($"[NativeChrome] Failed (exit {proc.ExitCode}): {stderr}");
+                    return false;
+                }
+
+                Vector4? computedBorder = null;
+                var m = BorderRegex.Match(stdout ?? string.Empty);
+                if (m.Success)
+                {
+                    computedBorder = new Vector4(
+                        float.Parse(m.Groups[1].Value),
+                        float.Parse(m.Groups[2].Value),
+                        float.Parse(m.Groups[3].Value),
+                        float.Parse(m.Groups[4].Value));
+                }
+
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+                if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
+                {
+                    importer.textureType = TextureImporterType.Sprite;
+                    importer.spriteImportMode = SpriteImportMode.Single;
+                    importer.alphaIsTransparency = true;
+                    importer.mipmapEnabled = false;
+                    if (computedBorder.HasValue) importer.spriteBorder = computedBorder.Value;
+                    importer.SaveAndReimport();
+                }
+
+                finalAssetPath = assetPath;
+                sprite = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+                onLog?.Invoke($"[NativeChrome] Rendered 0-BG RGBA '{kind}' -> {assetPath} (border: {computedBorder})");
+                return sprite != null;
+            }
+            catch (Exception ex)
+            {
+                onLog?.Invoke($"[NativeChrome] Error: {ex.Message}");
                 return false;
             }
         }
