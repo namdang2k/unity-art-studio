@@ -1,5 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using ArtStudio.UI;
 using UnityEditor;
 using UnityEngine;
@@ -9,13 +12,25 @@ namespace ArtStudio.Editor.Harness
 {
     /// <summary>
     /// Copies/imports generated images into the Unity project as Sprite (2D & UI),
-    /// configures 9-slice borders for buttons/panels, and binds to selected Image or UITheme.
+    /// optionally runs process_ui_sprite.py for alpha background removal & 9-slice border calculation,
+    /// and binds to selected Image or UITheme.
     /// </summary>
     public static class UIGeneratedAssetImporter
     {
         public const string DefaultOutputFolder = "Assets/Art/Generated";
 
-        public static Sprite ImportAsSprite(string sourceImagePath, string targetAssetFolder, string desiredFileName, UIAssetPreset preset, out string finalAssetPath)
+        static readonly Regex BorderRegex = new(
+            "\"spriteBorder\"\\s*:\\s*\\{[^\\}]*\"left\"\\s*:\\s*(\\d+)[^\\}]*\"bottom\"\\s*:\\s*(\\d+)[^\\}]*\"right\"\\s*:\\s*(\\d+)[^\\}]*\"top\"\\s*:\\s*(\\d+)",
+            RegexOptions.Singleline | RegexOptions.Compiled);
+
+        public static Sprite ImportAsSprite(
+            string sourceImagePath,
+            string targetAssetFolder,
+            string desiredFileName,
+            UIAssetPreset preset,
+            out string finalAssetPath,
+            bool autoPostProcess = false,
+            Action<string> onLog = null)
         {
             finalAssetPath = null;
             if (string.IsNullOrWhiteSpace(sourceImagePath) || !File.Exists(sourceImagePath))
@@ -33,11 +48,15 @@ namespace ArtStudio.Editor.Harness
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             string destFullPath = Path.GetFullPath(Path.Combine(projectRoot, assetPath));
 
-            if (!string.Equals(Path.GetFullPath(sourceImagePath), destFullPath, StringComparison.OrdinalIgnoreCase))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destFullPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(destFullPath));
+            Vector4? computedBorder = null;
+
+            bool ranPython = autoPostProcess
+                && preset != UIAssetPreset.HeroBanner
+                && TryPostProcessWithPython(sourceImagePath, destFullPath, preset, onLog, out computedBorder);
+
+            if (!ranPython && !string.Equals(Path.GetFullPath(sourceImagePath), destFullPath, StringComparison.OrdinalIgnoreCase))
                 File.Copy(sourceImagePath, destFullPath, overwrite: true);
-            }
 
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
 
@@ -50,10 +69,17 @@ namespace ArtStudio.Editor.Harness
 
                 if (preset == UIAssetPreset.Button9Slice || preset == UIAssetPreset.PanelFrame9Slice)
                 {
-                    importer.GetSourceTextureWidthAndHeight(out int w, out int h);
-                    float bx = Mathf.Max(16f, Mathf.Round(w * 0.18f));
-                    float by = Mathf.Max(16f, Mathf.Round(h * 0.18f));
-                    importer.spriteBorder = new Vector4(bx, by, bx, by);
+                    if (computedBorder.HasValue)
+                    {
+                        importer.spriteBorder = computedBorder.Value;
+                    }
+                    else
+                    {
+                        importer.GetSourceTextureWidthAndHeight(out int w, out int h);
+                        float bx = Mathf.Max(16f, Mathf.Round(w * 0.18f));
+                        float by = Mathf.Max(16f, Mathf.Round(h * 0.18f));
+                        importer.spriteBorder = new Vector4(bx, by, bx, by);
+                    }
                 }
 
                 importer.SaveAndReimport();
@@ -61,6 +87,83 @@ namespace ArtStudio.Editor.Harness
 
             finalAssetPath = assetPath;
             return AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+        }
+
+        public static bool TryPostProcessWithPython(
+            string sourcePath,
+            string destPath,
+            UIAssetPreset preset,
+            Action<string> onLog,
+            out Vector4? spriteBorder)
+        {
+            spriteBorder = null;
+            string scriptPath = UISkillInstaller.FindPostProcessScriptPath();
+            if (string.IsNullOrEmpty(scriptPath))
+                return false;
+
+            if (!CliProcessRunner.TryResolveExecutable(null, "python", null, out string pythonExe)
+                && !CliProcessRunner.TryResolveExecutable(null, "python3", null, out pythonExe))
+                return false;
+
+            string resizeArg = preset switch
+            {
+                UIAssetPreset.Button9Slice => "--resize 512x192",
+                UIAssetPreset.PanelFrame9Slice => "--resize 512x512",
+                UIAssetPreset.IconBadge => "--resize 256x256",
+                _ => string.Empty,
+            };
+            bool want9Slice = preset == UIAssetPreset.Button9Slice || preset == UIAssetPreset.PanelFrame9Slice;
+
+            var args = new StringBuilder();
+            args.Append(CliProcessRunner.QuoteArg(scriptPath))
+                .Append(" --input ").Append(CliProcessRunner.QuoteArg(sourcePath))
+                .Append(" --output ").Append(CliProcessRunner.QuoteArg(destPath))
+                .Append(" --remove-bg --bg-mode auto --tolerance 32 --feather 12 --trim --pad 16");
+            if (!string.IsNullOrEmpty(resizeArg)) args.Append(' ').Append(resizeArg);
+            if (want9Slice) args.Append(" --estimate-9slice");
+            args.Append(" --json-report");
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = pythonExe,
+                    Arguments = args.ToString(),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                };
+                using var proc = Process.Start(psi);
+                if (proc == null) return false;
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                if (!proc.WaitForExit(30000) || proc.ExitCode != 0)
+                {
+                    onLog?.Invoke($"[PostProcess] Skipped (exit {proc.ExitCode}): {stderr}");
+                    return false;
+                }
+
+                onLog?.Invoke($"[PostProcess] Cleaned alpha & resized via process_ui_sprite.py");
+                var m = BorderRegex.Match(stdout ?? string.Empty);
+                if (m.Success)
+                {
+                    spriteBorder = new Vector4(
+                        float.Parse(m.Groups[1].Value),
+                        float.Parse(m.Groups[2].Value),
+                        float.Parse(m.Groups[3].Value),
+                        float.Parse(m.Groups[4].Value));
+                    onLog?.Invoke($"[PostProcess] Computed 9-slice border (L,B,R,T): {spriteBorder.Value}");
+                }
+                return File.Exists(destPath);
+            }
+            catch (Exception ex)
+            {
+                onLog?.Invoke($"[PostProcess] Python post-process skipped: {ex.Message}");
+                return false;
+            }
         }
 
         public static bool AssignToSelectedImage(Sprite sprite, bool sliced)

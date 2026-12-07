@@ -27,6 +27,7 @@ namespace ArtStudio.Editor.Harness
         const string PrefAutoApprove = "ArtStudio.AiArt.AutoApprove";
         const string PrefOutputFolder = "ArtStudio.AiArt.OutputFolder";
         const string PrefCustomArgs = "ArtStudio.AiArt.CustomArgs";
+        const string PrefAutoPostProcess = "ArtStudio.AiArt.AutoPostProcess";
 
         readonly VisualElement root;
         readonly Func<UITheme> getTheme;
@@ -51,6 +52,7 @@ namespace ArtStudio.Editor.Harness
         TextField outputNameField;
         TextField outputFolderField;
         Toggle injectThemeToggle;
+        Toggle autoPostProcessToggle;
         TextField userPromptField;
         TextField enhancedPromptField;
 
@@ -161,6 +163,25 @@ namespace ArtStudio.Editor.Harness
             advFoldout.Add(customArgsField);
             advFoldout.Add(timeoutField);
             advFoldout.Add(autoApproveToggle);
+
+            var skillRow = new VisualElement();
+            skillRow.AddToClassList("studio-row");
+            var installGlobalBtn = new Button(() =>
+            {
+                UISkillInstaller.InstallGlobal(out var msg);
+                setStatus(msg.Replace("\n", " "));
+            }) { text = "Install UI Art Skill (Global)" };
+            installGlobalBtn.AddToClassList("studio-btn");
+            var installProjBtn = new Button(() =>
+            {
+                UISkillInstaller.InstallToCurrentProject(out var msg);
+                setStatus(msg);
+            }) { text = "Install Skill (This Project)" };
+            installProjBtn.AddToClassList("studio-btn");
+            skillRow.Add(installGlobalBtn);
+            skillRow.Add(installProjBtn);
+            advFoldout.Add(skillRow);
+
             harnessCard.Add(advFoldout);
             root.Add(harnessCard);
 
@@ -183,6 +204,10 @@ namespace ArtStudio.Editor.Harness
 
             injectThemeToggle = new Toggle("Inject Active UITheme Style & Colors") { value = true };
             promptCard.Add(injectThemeToggle);
+
+            autoPostProcessToggle = new Toggle("Auto Post-Process: Remove BG + Trim + 9-Slice (Python)") { value = EditorPrefs.GetBool(PrefAutoPostProcess, true) };
+            autoPostProcessToggle.RegisterValueChangedCallback(e => EditorPrefs.SetBool(PrefAutoPostProcess, e.newValue));
+            promptCard.Add(autoPostProcessToggle);
 
             promptCard.Add(new Label("Prompt (Vietnamese or English)"));
             userPromptField = new TextField { multiline = true, value = "" };
@@ -459,7 +484,14 @@ namespace ArtStudio.Editor.Harness
                 return;
             }
 
-            var sprite = UIGeneratedAssetImporter.ImportAsSprite(resolvedPath, outputFolderField.value, outputNameField.value, preset, out var assetPath);
+            var sprite = UIGeneratedAssetImporter.ImportAsSprite(
+                resolvedPath,
+                outputFolderField.value,
+                outputNameField.value,
+                preset,
+                out var assetPath,
+                autoPostProcessToggle.value,
+                AppendLog);
             if (sprite == null)
             {
                 setStatus($"Failed to import Sprite from '{resolvedPath}'.");

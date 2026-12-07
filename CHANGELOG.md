@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.0] - 2026-12-08
+### Added
+- **Bundled Agent Skill (`Skills~/ui-art-sprite-gen/`)**: Complete `SKILL.md`, `references/asset-specs.md` (8 UI asset recipes), `references/unity-import-checklist.md`, and `scripts/process_ui_sprite.py` (Python/Pillow border-flood alpha background removal, trim/pad, Lanczos resize, and automatic 9-slice `spriteBorder` calculation).
+- **1-Click Skill Installer (`UISkillInstaller`)**: Menu `Tools → Unity Art Studio → Install UI Art Skill (Global / This Project)` and buttons inside the **AI Art** tab.
+- **Auto Post-Processing in AI Art Tab**: Optional Python post-processing toggle that cleans transparent backgrounds and applies exact computed 9-slice borders to `TextureImporter`.
+
+## [1.0.2] - 2026-12-08
+### Fixed
+- Fixed `AntigravityCliHarness` to pass prompt directly via `-p "<prompt>"` and removed `--mode auto` warning.
+
+## [1.0.1] - 2026-12-08
+### Fixed
+- Added Unity `.meta` files for all UPM package assets and folders.
+
 ## [1.0.0] - 2026-12-08
 ### Added
 - **Runtime Design System (`ArtStudio.Runtime`)**: `UITheme` ScriptableObject, `UIColorToken`, `UIFontToken`, `UISpriteToken`, `UIThemeContext`, `UIThemeProvider`, `ThemedImage`, `ThemedText`.
