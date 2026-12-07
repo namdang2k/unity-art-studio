@@ -66,11 +66,18 @@ namespace ArtStudio.Editor.Harness
 
         public static string BuildArguments(HarnessRunRequest request)
         {
-            var sb = new StringBuilder("-p --output-format text --mode auto");
+            var sb = new StringBuilder("--output-format text");
             if (request.AutoApproveTools)
                 sb.Append(" --dangerously-skip-permissions");
             if (!string.IsNullOrWhiteSpace(request.ModelOverride))
                 sb.Append(" --model ").Append(CliProcessRunner.QuoteArg(request.ModelOverride.Trim()));
+
+            string fullPrompt = string.IsNullOrWhiteSpace(request.SystemInstruction)
+                ? (request.Prompt ?? string.Empty)
+                : $"{request.SystemInstruction}\n\n{request.Prompt}";
+            // Flatten newlines for reliable Windows CLI argument passing to agy -p
+            string singleLinePrompt = fullPrompt.Replace("\r\n", " ").Replace("\n", " ").Trim();
+            sb.Append(" -p ").Append(CliProcessRunner.QuoteArg(singleLinePrompt));
             return sb.ToString();
         }
 
@@ -80,11 +87,8 @@ namespace ArtStudio.Editor.Harness
                 return new HarnessRunResult { Success = false, ErrorMessage = "Antigravity CLI ('agy') not found on PATH." };
 
             string args = BuildArguments(request);
-            string stdin = string.IsNullOrWhiteSpace(request.SystemInstruction)
-                ? request.Prompt
-                : $"{request.SystemInstruction}\n\n{request.Prompt}";
 
-            var res = await CliProcessRunner.RunProcessAsync(exe, args, request.WorkingDirectory, stdin, request.TimeoutSeconds, onLogLine, ct).ConfigureAwait(false);
+            var res = await CliProcessRunner.RunProcessAsync(exe, args, request.WorkingDirectory, null, request.TimeoutSeconds, onLogLine, ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(request.TargetOutputPath))
                 res.ResolvedImagePath = UIPromptTemplates.ExtractImagePathFromOutput(res.Stdout, request.TargetOutputPath);
             return res;

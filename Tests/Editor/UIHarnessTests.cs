@@ -57,6 +57,7 @@ namespace ArtStudio.Tests.Editor
         {
             var req = new HarnessRunRequest
             {
+                Prompt = "generate a golden coin",
                 ModelOverride = "claude-sonnet-4-6",
                 AutoApproveTools = true,
             };
@@ -68,9 +69,9 @@ namespace ArtStudio.Tests.Editor
             StringAssert.Contains("--dangerously-skip-permissions", claudeArgs);
 
             string agyArgs = AntigravityCliHarness.BuildArguments(req);
-            StringAssert.Contains("-p", agyArgs);
-            StringAssert.Contains("--mode auto", agyArgs);
+            StringAssert.Contains("--output-format text", agyArgs);
             StringAssert.Contains("--dangerously-skip-permissions", agyArgs);
+            StringAssert.Contains("-p \"generate a golden coin\"", agyArgs);
         }
 
         [Test]
