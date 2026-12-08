@@ -17,38 +17,51 @@ namespace ArtStudio.Editor.Harness
             @"(?:[A-Za-z]:[\\/]|/)[^\r\n""'<>|`*?]+\.(?:png|jpg|jpeg|webp)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        static readonly Regex CodeFenceRegex = new(
+            @"^```[a-zA-Z0-9_-]*\s*\r?\n?(.*?)\r?\n?```$",
+            RegexOptions.Singleline | RegexOptions.Compiled);
+
+        static readonly Regex LeadingPreambleRegex = new(
+            @"^(?:(?:final|enhanced|image|output)\s+)?prompt\s*:\s*",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        static readonly Regex WhitespaceCollapseRegex = new(
+            @"\s+",
+            RegexOptions.Compiled);
+
         public static string BuildEnhancementSystemPrompt(UIAssetPreset preset, UITheme theme, bool injectThemePalette)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("You are a senior mobile game UI art director writing a concise, production-ready English image generation prompt.");
+            sb.AppendLine("You are a senior mobile game UI art director acting as the Prompt Harness for Unity Art Studio.");
+            sb.AppendLine("Transform the user's request (Vietnamese or English) into a concise, production-ready English image generation prompt (60-110 words).");
             sb.AppendLine("Art style: polished 2D casual cartoon mobile game UI, crisp outlines, vibrant cel-shaded glossy vector feel, readable at mobile scale.");
 
             switch (preset)
             {
                 case UIAssetPreset.Button9Slice:
-                    sb.AppendLine("Asset type: horizontal rounded UI button background suitable for Unity 9-slice.");
-                    sb.AppendLine("Constraints: centered horizontally and vertically, symmetrical rounded corners, even border bevel, NO text or letters inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer drop shadow, strictly NO pink/magenta/green/coloured background.");
+                    sb.AppendLine("Asset type: horizontal rounded UI button background suitable for Unity 9-slice (target 512x192).");
+                    sb.AppendLine("Constraints: strictly front-facing flat orthographic (no 3D perspective tilt), centered horizontally and vertically, symmetrical rounded corners, even border bevel, flat stretchable center band, NO text or letters or icons inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer drop shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.PanelFrame9Slice:
-                    sb.AppendLine("Asset type: square/rectangular popup panel frame suitable for Unity 9-slice.");
-                    sb.AppendLine("Constraints: clean open flat interior for UI text, uniform decorative border, centered with small even margin, NO text inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer glow or drop shadow, strictly NO pink/magenta/green/coloured background.");
+                    sb.AppendLine("Asset type: square/rectangular popup panel frame suitable for Unity 9-slice (target 512x512).");
+                    sb.AppendLine("Constraints: strictly front-facing flat orthographic (no perspective tilt), clean open flat interior for UI text, uniform decorative border on all four sides with ornaments confined to corners only, centered with small even margin, NO text or buttons inside, transparent background (PNG with alpha channel), no background, no backdrop, no outer glow or drop shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.IconBadge:
-                    sb.AppendLine("Asset type: centered game UI icon / badge (1:1 aspect ratio).");
-                    sb.AppendLine("Constraints: bold silhouette readable at 64x64px, centered with padding, NO text, transparent background (PNG with alpha channel), no background, no backdrop, no cast shadow, strictly NO pink/magenta/green/coloured background.");
+                    sb.AppendLine("Asset type: centered game UI icon / badge (1:1 aspect ratio, target 256x256).");
+                    sb.AppendLine("Constraints: bold silhouette readable at 48dp mobile scale, centered with ~15% even padding on all sides, NO text or numbers or frame, transparent background (PNG with alpha channel), no background, no backdrop, no cast shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
                 case UIAssetPreset.HeroBanner:
-                    sb.AppendLine("Asset type: wide promotional game UI banner (16:9 landscape).");
-                    sb.AppendLine("Constraints: full-bleed illustration balanced for overlay UI text, rich casual game art, NO baked-in text.");
+                    sb.AppendLine("Asset type: wide promotional game UI banner (16:9 landscape, full-bleed).");
+                    sb.AppendLine("Constraints: focal illustration balanced to one side leaving clean negative space for overlay UI text, rich casual game art, NO baked-in text, NO logos, NO UI buttons.");
                     break;
                 default:
-                    sb.AppendLine("Constraints: clean game UI asset, centered composition, NO baked-in text, transparent background (PNG with alpha channel), no background, no backdrop, strictly NO pink/magenta/green/coloured background.");
+                    sb.AppendLine("Constraints: clean isolated game UI asset, centered composition with even margin, NO baked-in text, transparent background (PNG with alpha channel), no background, no backdrop, no outer drop shadow, strictly NO pink/magenta/green/coloured background.");
                     break;
             }
 
             if (injectThemePalette && theme != null)
             {
-                sb.Append("Project UITheme palette hints: ");
+                sb.Append("Project UITheme palette hints (weave these hex colors naturally into material/shading descriptions; do NOT echo raw token labels like 'Primary='): ");
                 AppendColorHint(sb, theme, UIColorToken.Primary, "Primary");
                 AppendColorHint(sb, theme, UIColorToken.Secondary, "Secondary");
                 AppendColorHint(sb, theme, UIColorToken.Accent, "Accent");
@@ -56,8 +69,40 @@ namespace ArtStudio.Editor.Harness
                 sb.AppendLine();
             }
 
-            sb.AppendLine("Output ONLY the final English image generation prompt as a single clean paragraph. Do not include markdown, quotes, explanations, or preambles.");
+            sb.AppendLine("Output ONLY the final English image generation prompt as a single clean paragraph (60-110 words). Do not include markdown fences, quotes, labels, bullet lists, explanations, or preambles.");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Strips accidental markdown code fences, "Prompt:" preambles, surrounding quotes,
+        /// and extra line breaks from Prompt Harness stdout so it is safe for downstream image generation.
+        /// </summary>
+        public static string SanitizeEnhancedPrompt(string rawOutput)
+        {
+            if (string.IsNullOrWhiteSpace(rawOutput))
+                return string.Empty;
+
+            string text = rawOutput.Trim();
+
+            var fenceMatch = CodeFenceRegex.Match(text);
+            if (fenceMatch.Success)
+                text = fenceMatch.Groups[1].Value.Trim();
+
+            text = LeadingPreambleRegex.Replace(text, string.Empty).Trim();
+            text = WhitespaceCollapseRegex.Replace(text, " ").Trim();
+
+            if (text.Length >= 2)
+            {
+                char first = text[0];
+                char last = text[text.Length - 1];
+                bool wrapped = (first == '"' && last == '"')
+                    || (first == '\'' && last == '\'')
+                    || (first == '\u201C' && last == '\u201D');
+                if (wrapped)
+                    text = text.Substring(1, text.Length - 2).Trim();
+            }
+
+            return text;
         }
 
         public static string BuildImageGenInstruction(string enhancedPrompt, string absoluteTargetPngPath, UIAssetPreset preset)

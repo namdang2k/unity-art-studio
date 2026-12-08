@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.0] - 2026-12-09
+### Added
+- **Bundled `ui-sprite-atlas` Skill (`Skills~/ui-sprite-atlas/`)**: Unity 6 **SpriteAtlas V2** (`.spriteatlasv2`) automated prebuild workflow (Built-in & Addressables late-binding), uGUI 9-slice-safe packing (`enableRotation = false`, `enableTightPacking = false`), Master/Variant atlas templates, and Android/iOS ASTC overrides.
+- **Bundled `ui-prompt-harness` Skill (`Skills~/ui-prompt-harness/`)**: Strict Prompt-Harness skill enforcing a single-paragraph English output contract across all 5 `UIAssetPreset` types, orthographic 9-slice rules, zero-background RGBA, and natural `UITheme` hex palette weaving.
+- **Prompt Output Sanitizer**: Added `UIPromptTemplates.SanitizeEnhancedPrompt()` (wired into `UIAiArtTab`) to strip stray markdown code fences, `"Prompt:"` preambles, surrounding quotes, and extra line breaks from Prompt Harness stdout.
+- **EditMode Tests**: Added `SkillInstaller_FindsAllBundledSkills` and `PromptTemplates_SanitizeEnhancedPrompt_StripsMarkdownAndPreamble` in `UIHarnessTests`.
+### Changed
+- **Multi-Skill Installer (`UISkillInstaller`)**: Automatically discovers and installs all bundled skills under `Skills~/` (`ui-art-sprite-gen`, `ui-sprite-atlas`, `ui-prompt-harness`) via 1-click Global / Project menu items and AI Art tab buttons.
+- **Documentation (`README.md`)**: Added step-by-step **Modifying Existing Game Prefabs** workflows (Prefab Mode & Scene Hierarchy across Theme, AI Art, Builder, and UX Validator tabs) and **Bundled Agent Skills** section.
+
 ## [1.2.1] - 2026-12-08
 ### Optimized
 - **Lightweight / Low-Usage Mode (ON by default)**:

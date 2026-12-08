@@ -175,13 +175,13 @@ namespace ArtStudio.Editor.Harness
             {
                 UISkillInstaller.InstallGlobal(out var msg);
                 setStatus(msg.Replace("\n", " "));
-            }) { text = "Install UI Art Skill (Global)" };
+            }) { text = "Install Bundled Skills (Global)" };
             installGlobalBtn.AddToClassList("studio-btn");
             var installProjBtn = new Button(() =>
             {
                 UISkillInstaller.InstallToCurrentProject(out var msg);
                 setStatus(msg);
-            }) { text = "Install Skill (This Project)" };
+            }) { text = "Install Skills (This Project)" };
             installProjBtn.AddToClassList("studio-btn");
             skillRow.Add(installGlobalBtn);
             skillRow.Add(installProjBtn);
@@ -468,7 +468,7 @@ namespace ArtStudio.Editor.Harness
             }
 
             AppendLog($"Prompt enhanced in {result.ElapsedSeconds:0.1}s.");
-            return result.Stdout?.Trim();
+            return UIPromptTemplates.SanitizeEnhancedPrompt(result.Stdout);
         }
 
         async Task ExecuteGenerateStepAsync(string finalPrompt, CancellationToken ct)

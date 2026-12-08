@@ -1,31 +1,73 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
 namespace ArtStudio.Editor.Harness
 {
     /// <summary>
-    /// Locates the bundled ui-art-sprite-gen skill inside this UPM package (Skills~/ui-art-sprite-gen)
-    /// and installs it to Global (~/.gemini/config/skills & ~/.agents/skills) or the current project (.agents/skills).
+    /// Locates bundled skills inside this UPM package (Skills~/ui-art-sprite-gen, Skills~/ui-sprite-atlas, etc.)
+    /// and installs them to Global (~/.gemini/config/skills &amp; ~/.agents/skills) or the current project (.agents/skills).
     /// </summary>
     public static class UISkillInstaller
     {
         public const string SkillFolderName = "ui-art-sprite-gen";
+        public const string AtlasSkillFolderName = "ui-sprite-atlas";
+        public const string PromptSkillFolderName = "ui-prompt-harness";
 
-        public static string FindBundledSkillDirectory()
+        public static string FindBundledSkillsRoot()
         {
             var pkgInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UISkillInstaller).Assembly);
             if (pkgInfo != null && !string.IsNullOrEmpty(pkgInfo.resolvedPath))
             {
-                string candidate = Path.Combine(pkgInfo.resolvedPath, "Skills~", SkillFolderName);
+                string candidate = Path.Combine(pkgInfo.resolvedPath, "Skills~");
+                if (Directory.Exists(candidate))
+                    return candidate;
+            }
+
+            return null;
+        }
+
+        public static List<string> FindBundledSkillDirectories()
+        {
+            var result = new List<string>();
+            string skillsRoot = FindBundledSkillsRoot();
+            if (!string.IsNullOrEmpty(skillsRoot) && Directory.Exists(skillsRoot))
+            {
+                var dirs = Directory.GetDirectories(skillsRoot);
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                foreach (string dir in dirs)
+                {
+                    if (File.Exists(Path.Combine(dir, "SKILL.md")))
+                        result.Add(dir);
+                }
+            }
+            return result;
+        }
+
+        public static string FindBundledSkillDirectory()
+        {
+            return FindBundledSkillDirectory(SkillFolderName);
+        }
+
+        public static string FindBundledSkillDirectory(string skillFolderName)
+        {
+            if (string.IsNullOrEmpty(skillFolderName))
+                return null;
+
+            string skillsRoot = FindBundledSkillsRoot();
+            if (!string.IsNullOrEmpty(skillsRoot))
+            {
+                string candidate = Path.Combine(skillsRoot, skillFolderName);
                 if (Directory.Exists(candidate))
                     return candidate;
             }
 
             // Fallback: check global installed skill if package is embedded without Skills~
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string globalCandidate = Path.Combine(home, ".gemini", "config", "skills", SkillFolderName);
+            string globalCandidate = Path.Combine(home, ".gemini", "config", "skills", skillFolderName);
             if (Directory.Exists(globalCandidate))
                 return globalCandidate;
 
@@ -34,7 +76,7 @@ namespace ArtStudio.Editor.Harness
 
         public static string FindPostProcessScriptPath()
         {
-            string skillDir = FindBundledSkillDirectory();
+            string skillDir = FindBundledSkillDirectory(SkillFolderName);
             if (string.IsNullOrEmpty(skillDir)) return null;
             string scriptPath = Path.Combine(skillDir, "scripts", "process_ui_sprite.py");
             return File.Exists(scriptPath) ? scriptPath : null;
@@ -42,13 +84,13 @@ namespace ArtStudio.Editor.Harness
 
         public static string FindRenderChromeScriptPath()
         {
-            string skillDir = FindBundledSkillDirectory();
+            string skillDir = FindBundledSkillDirectory(SkillFolderName);
             if (string.IsNullOrEmpty(skillDir)) return null;
             string scriptPath = Path.Combine(skillDir, "scripts", "render_ui_chrome.py");
             return File.Exists(scriptPath) ? scriptPath : null;
         }
 
-        [MenuItem("Tools/Unity Art Studio/Install UI Art Skill (Global)", priority = 30)]
+        [MenuItem("Tools/Unity Art Studio/Install Bundled Skills (Global)", priority = 30)]
         public static void InstallGlobalMenu()
         {
             if (InstallGlobal(out string report))
@@ -57,7 +99,7 @@ namespace ArtStudio.Editor.Harness
                 Debug.LogWarning($"[UnityArtStudio] {report}");
         }
 
-        [MenuItem("Tools/Unity Art Studio/Install UI Art Skill (This Project)", priority = 31)]
+        [MenuItem("Tools/Unity Art Studio/Install Bundled Skills (This Project)", priority = 31)]
         public static void InstallProjectMenu()
         {
             if (InstallToCurrentProject(out string report))
@@ -68,36 +110,68 @@ namespace ArtStudio.Editor.Harness
 
         public static bool InstallGlobal(out string report)
         {
-            string source = FindBundledSkillDirectory();
-            if (string.IsNullOrEmpty(source))
+            var sources = FindBundledSkillDirectories();
+            if (sources.Count == 0)
             {
-                report = "Could not locate bundled Skills~/ui-art-sprite-gen directory.";
+                string fallback = FindBundledSkillDirectory(SkillFolderName);
+                if (!string.IsNullOrEmpty(fallback))
+                    sources.Add(fallback);
+            }
+
+            if (sources.Count == 0)
+            {
+                report = "Could not locate bundled Skills~ directory.";
                 return false;
             }
 
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string agyDest = Path.Combine(home, ".gemini", "config", "skills", SkillFolderName);
-            string agentsDest = Path.Combine(home, ".agents", "skills", SkillFolderName);
+            string agyRoot = Path.Combine(home, ".gemini", "config", "skills");
+            string agentsRoot = Path.Combine(home, ".agents", "skills");
 
-            CopyDirectory(source, agyDest);
-            CopyDirectory(source, agentsDest);
-            report = $"Installed '{SkillFolderName}' skill globally to:\n- {agyDest}\n- {agentsDest}";
+            var names = new List<string>(sources.Count);
+            foreach (string source in sources)
+            {
+                string skillName = Path.GetFileName(source);
+                CopyDirectory(source, Path.Combine(agyRoot, skillName));
+                CopyDirectory(source, Path.Combine(agentsRoot, skillName));
+                names.Add(skillName);
+            }
+
+            var sb = new StringBuilder();
+            sb.Append($"Installed {names.Count} skill(s) [{string.Join(", ", names)}] globally to:\n");
+            sb.Append($"- {agyRoot}\n- {agentsRoot}");
+            report = sb.ToString();
             return true;
         }
 
         public static bool InstallToCurrentProject(out string report)
         {
-            string source = FindBundledSkillDirectory();
-            if (string.IsNullOrEmpty(source))
+            var sources = FindBundledSkillDirectories();
+            if (sources.Count == 0)
             {
-                report = "Could not locate bundled Skills~/ui-art-sprite-gen directory.";
+                string fallback = FindBundledSkillDirectory(SkillFolderName);
+                if (!string.IsNullOrEmpty(fallback))
+                    sources.Add(fallback);
+            }
+
+            if (sources.Count == 0)
+            {
+                report = "Could not locate bundled Skills~ directory.";
                 return false;
             }
 
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string dest = Path.Combine(projectRoot, ".agents", "skills", SkillFolderName);
-            CopyDirectory(source, dest);
-            report = $"Installed '{SkillFolderName}' skill to project: {dest}";
+            string projectSkillsRoot = Path.Combine(projectRoot, ".agents", "skills");
+
+            var names = new List<string>(sources.Count);
+            foreach (string source in sources)
+            {
+                string skillName = Path.GetFileName(source);
+                CopyDirectory(source, Path.Combine(projectSkillsRoot, skillName));
+                names.Add(skillName);
+            }
+
+            report = $"Installed {names.Count} skill(s) [{string.Join(", ", names)}] to project: {projectSkillsRoot}";
             return true;
         }
 

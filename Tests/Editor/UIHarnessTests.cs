@@ -124,6 +124,39 @@ namespace ArtStudio.Tests.Editor
             Assert.AreEqual(tempPngPath, step2.ResolvedImagePath);
         }
 
+        [Test]
+        public void SkillInstaller_FindsAllBundledSkills()
+        {
+            var skillDirs = UISkillInstaller.FindBundledSkillDirectories();
+            Assert.GreaterOrEqual(skillDirs.Count, 3, "Expected ui-art-sprite-gen, ui-sprite-atlas, and ui-prompt-harness bundled in Skills~/");
+
+            bool hasArtSkill = false;
+            bool hasAtlasSkill = false;
+            bool hasPromptSkill = false;
+            foreach (string dir in skillDirs)
+            {
+                string name = Path.GetFileName(dir);
+                Assert.IsTrue(File.Exists(Path.Combine(dir, "SKILL.md")), $"Missing SKILL.md in {dir}");
+                if (name == UISkillInstaller.SkillFolderName) hasArtSkill = true;
+                if (name == UISkillInstaller.AtlasSkillFolderName) hasAtlasSkill = true;
+                if (name == UISkillInstaller.PromptSkillFolderName) hasPromptSkill = true;
+            }
+
+            Assert.IsTrue(hasArtSkill, $"Bundled skill '{UISkillInstaller.SkillFolderName}' not found.");
+            Assert.IsTrue(hasAtlasSkill, $"Bundled skill '{UISkillInstaller.AtlasSkillFolderName}' not found.");
+            Assert.IsTrue(hasPromptSkill, $"Bundled skill '{UISkillInstaller.PromptSkillFolderName}' not found.");
+        }
+
+        [Test]
+        public void PromptTemplates_SanitizeEnhancedPrompt_StripsMarkdownAndPreamble()
+        {
+            string raw = "```text\nEnhanced Prompt: \"A glossy orange 9-slice button.\nTransparent background.\"\n```";
+            string cleaned = UIPromptTemplates.SanitizeEnhancedPrompt(raw);
+            Assert.AreEqual("A glossy orange 9-slice button. Transparent background.", cleaned);
+
+            Assert.AreEqual(string.Empty, UIPromptTemplates.SanitizeEnhancedPrompt("   \r\n  "));
+        }
+
         sealed class FakeHarness : IAgentHarness
         {
             readonly Func<HarnessRunRequest, HarnessRunResult> handler;
